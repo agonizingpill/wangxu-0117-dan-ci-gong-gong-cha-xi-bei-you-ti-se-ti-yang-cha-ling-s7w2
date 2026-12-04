@@ -4,6 +4,7 @@ from math import sqrt
 
 from runtime.errors import BusinessError
 
+from domain import index as color_index
 from domain import stock, vacancies
 from domain.inputs import clock, number, pack, ref, sha
 
@@ -56,11 +57,17 @@ def query(conn, body, _role):
     goal = vacancies.vacancy(conn, setting, vacancy)
     if vacancies.consumed(conn, setting, vacancy):
         raise BusinessError("This display position has already been fulfilled", code="vacancy_filled")
+    # Due temporary holds release before ranking so qualified cups return at once.
+    from domain import holds
+    holds.expire(conn)
     revision = stock.head(conn, goal["family"])["revision"]
-    domain = conn.execute("SELECT * FROM spare_cups WHERE family=? ORDER BY code", (goal["family"],))
+    # Until the current chart's index has caught up, scan the whole family stock;
+    # once the generation is published the index narrows the comparison range and
+    # the same exact explain/ranking produces the identical candidate result.
+    search_mode, comparison_rows = color_index.select_comparison_rows(conn, goal, revision)
     eligible = []
     removed = {}
-    for raw in domain:
+    for raw in comparison_rows:
         checked = explain(conn, goal, dict(raw), revision)
         if checked["eligible"]:
             eligible.append(checked)
@@ -75,6 +82,7 @@ def query(conn, body, _role):
         (snapshot, setting, vacancy, goal["revision"], revision, pack(bundle), fingerprint, clock(conn)),
     )
     return {"snapshot": snapshot, "vacancy_revision": goal["revision"], "glaze_revision": revision,
+            "search_mode": search_mode, "index_ready": search_mode == "index",
             **bundle, "fingerprint": fingerprint}
 
 

@@ -18,6 +18,18 @@ def expire(conn):
     ).rowcount
 
 
+def sweep(conn, body=None, _role=None):
+    """Release every temporary hold whose lease has run out, restoring cups to candidacy."""
+    due = conn.execute(
+        "SELECT code,cup FROM cup_holds WHERE state='reserved' AND expires_at<=? ORDER BY code",
+        (clock(conn),),
+    ).fetchall()
+    expired = expire(conn)
+    return {"expired": expired,
+            "holds": [dict(row) for row in due],
+            "cups": sorted({row["cup"] for row in due})}
+
+
 def reserve(conn, body, role):
     expire(conn)
     key = ref(body, "hold")

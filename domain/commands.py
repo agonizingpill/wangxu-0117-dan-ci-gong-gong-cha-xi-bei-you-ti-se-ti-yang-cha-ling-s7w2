@@ -1,5 +1,5 @@
 """Map tea-setting stock, matching and circulation operations to local roles."""
-from domain import holds, matching, releases, stock, vacancies
+from domain import holds, index as color_index, matching, releases, stock, vacancies
 
 READ = {"admin", "operator", "viewer"}
 WORK = {"admin", "operator"}
@@ -27,9 +27,15 @@ OPERATIONS = {
     "match.item": (matching.compare_item, READ),
     "match.verify": (matching.validate_saved, READ),
     "match.preview": (matching.shortlist_preview, WORK),
+    "index.status": (color_index.status, READ),
+    "index.view": (color_index.status, READ),
+    "index.rebuild": (color_index.rebuild, WORK),
+    "index.build": (color_index.rebuild, WORK),
     "hold.reserve": (holds.reserve, WORK),
     "hold.attest": (holds.attest, WORK),
     "hold.cancel": (holds.cancel, WORK),
+    "hold.sweep": (holds.sweep, WORK),
+    "hold.expire": (holds.sweep, WORK),
     "hold.view": (holds.describe, READ),
     "hold.available": (holds.on_shelf, READ),
     "hold.active": (holds.active_for_setting, WORK),
@@ -47,8 +53,12 @@ OPERATIONS = {
     "release.return_record": (releases.current_return, READ),
 }
 
-NO_REPLAY = {name for name in OPERATIONS if name.startswith(("hold.", "match.", "release.", "stock."))}
+NO_REPLAY = {name for name in OPERATIONS if name.startswith(("hold.", "match.", "release.", "stock.", "index."))}
 
 
 def worker_once(conn):
-    return holds.expire(conn)
+    # The background worker keeps temporary leases honest and advances the
+    # resumable color-index rebuild one batch per tick.
+    expired = holds.expire(conn)
+    index_tick = color_index.worker_tick(conn)
+    return {"expired_holds": expired, "index": index_tick}

@@ -1,6 +1,7 @@
 """Keep independently measured sample-cups and their exact glaze chart provenance."""
 from runtime.errors import BusinessError
 
+from domain import index as color_index
 from domain.inputs import DIMENSIONS, clock, measure, number, ref, text
 
 
@@ -43,12 +44,18 @@ def revise(conn, body, _role):
     if previous != current["revision"]:
         raise BusinessError("A newer glaze color chart is already active", code="chart_revision")
     new_ref = ref(body, "chart_ref")
-    conn.execute("INSERT INTO glaze_editions VALUES (?,?,?)", (key, previous + 1, new_ref))
+    new_revision = previous + 1
+    conn.execute("INSERT INTO glaze_editions VALUES (?,?,?)", (key, new_revision, new_ref))
+    # A card change opens a new background rebuild generation; older in-flight
+    # generations are fenced off so their unfinished index can never go live.
+    color_index.on_chart_revised(conn, key, new_revision)
     kept = conn.execute(
         "SELECT count(*) FROM spare_cups WHERE family=? AND glaze_revision<=? AND status='stock'",
         (key, previous),
     ).fetchone()[0]
-    return {"family": key, "revision": previous + 1, "chart_ref": new_ref, "prior_stock_requires_recheck": kept}
+    return {"family": key, "revision": new_revision, "chart_ref": new_ref,
+            "prior_stock_requires_recheck": kept,
+            "index_build": color_index.get_build(conn, key, new_revision)}
 
 
 def add_cup(conn, body, _role):
@@ -65,7 +72,11 @@ def add_cup(conn, body, _role):
     conn.execute("INSERT INTO spare_cups VALUES (?,?,?,?,?,?,?,?,?,'stock')",
                  (key, color, revision, marker, *values))
     event(conn, key, "registered", revision, marker)
-    return cup(conn, key)
+    created = cup(conn, key)
+    # Counter registration is collected into the index immediately, even while a
+    # background rebuild is still sweeping earlier cup codes.
+    color_index.record_cup(conn, created)
+    return created
 
 
 def recheck(conn, body, _role):
@@ -86,7 +97,10 @@ def recheck(conn, body, _role):
         (chart["revision"], *(observed[key] for key in DIMENSIONS), key),
     )
     event(conn, key, "remeasured", chart["revision"], chart["chart_ref"])
-    return cup(conn, key)
+    refreshed = cup(conn, key)
+    # Re-measurement moves the cup to the current chart and refreshes its index row.
+    color_index.record_cup(conn, refreshed)
+    return refreshed
 
 
 def quarantine(conn, body, _role):

@@ -8,6 +8,8 @@ Python 3.11.2 标准库。运行 `python3 -m app seed`、`python3 -m app demo`�
 
 库管记录色卡与独立签领，柜员核物件并记实物归还，查阅员读样杯状态及测量候选。实物标签与场地都为合成记录。
 
+样杯增多后，同釉系查询先经色卡索引的包围盒收窄比色范围，再逐只做同一套 ΔE 判定，候选与全量逐只查一致。换色卡即在后台按批次重建当前版次索引，柜台登记与复测同事务写穿、全部收齐；索引追齐前 `match.rank` 仍走库存逐只查，追齐并发布后才切到索引。重建中途再换卡，旧代次标记 `superseded` 不上线；批次按杯号游标断点续建、upsert 不重复收录；到期暂占由 worker 与查询入口即时清扫，合格杯恢复参选。详见 [色卡索引与后台重建](docs/color-index.md)。
+
 ## 当日更样
 
 1. 09:00 在 TABLE-FRONT 左位读取暖白釉及高度公差。
@@ -18,4 +20,4 @@ Python 3.11.2 标准库。运行 `python3 -m app seed`、`python3 -m app demo`�
 6. 10:05 独立主管按当前柜台凭证签发出样收据。
 7. 11:00 归还并记录外观，损坏杯进入隔离。
 
-[色差及库存](docs/glaze-matching.md) 和 [柜台流转](docs/counter-flow.md) 解释详细规则。
+[色差及库存](docs/glaze-matching.md)、[色卡索引与后台重建](docs/color-index.md) 和 [柜台流转](docs/counter-flow.md) 解释详细规则。
